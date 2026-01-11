@@ -1,0 +1,19 @@
+{
+  "name": "claude-code-remote-deck",
+  "version": "1.0.0",
+  "description": "A web-based remote controller for Claude Code CLI",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "node-gyp": "^12.1.0",
+    "node-pty": "^1.0.0",
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.16.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

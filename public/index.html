@@ -1,0 +1,1301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Claude Code Remote Deck</title>
+
+  <!-- xterm.js CDN -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+  <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Orbitron:wght@400;700;900&display=swap');
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    :root {
+      --bg-dark: #0a0a0a;
+      --bg-panel: #1a1a1a;
+      --bg-button: #2a2a2a;
+      --neon-green: #00ff41;
+      --neon-green-dim: #00aa2a;
+      --neon-red: #ff0040;
+      --neon-red-dim: #8b0000;
+      --neon-yellow: #ffdd00;
+      --neon-blue: #00d4ff;
+      --text-dim: #666666;
+      --border-color: #333333;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-dark);
+      font-family: 'Orbitron', monospace;
+      color: var(--neon-green);
+    }
+
+    .container {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 8px;
+      gap: 8px;
+    }
+
+
+    /* === OLED 屏幕区域 === */
+    .screen-container {
+      flex: 0 0 35%;
+      background: linear-gradient(145deg, #0d0d0d, #000000);
+      border-radius: 12px;
+      border: 3px solid #222;
+      box-shadow:
+        inset 0 0 30px rgba(0, 255, 65, 0.1),
+        0 0 20px rgba(0, 0, 0, 0.8);
+      padding: 8px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .screen-container::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: repeating-linear-gradient(0deg,
+          transparent,
+          transparent 2px,
+          rgba(0, 255, 65, 0.03) 2px,
+          rgba(0, 255, 65, 0.03) 4px);
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 10px;
+      font-size: 12px;
+      color: var(--neon-green);
+      text-shadow: 0 0 8px var(--neon-green);
+      border-bottom: 1px solid var(--border-color);
+      background: rgba(0, 0, 0, 0.3);
+    }
+
+    .task-label,
+    .status-info {
+      font-weight: 400;
+    }
+
+    /* 进度条容器 */
+    .progress-bar-container {
+      width: 100%;
+      height: 8px;
+      background: rgba(0, 255, 65, 0.1);
+      border-radius: 4px;
+      overflow: hidden;
+      margin: 6px 0;
+    }
+
+    .progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, var(--neon-green-dim) 0%, var(--neon-green) 100%);
+      box-shadow: 0 0 10px var(--neon-green);
+      transition: width 0.5s ease;
+      animation: glow-pulse 2s ease-in-out infinite;
+    }
+
+    @keyframes glow-pulse {
+
+      0%,
+      100% {
+        box-shadow: 0 0 10px var(--neon-green);
+      }
+
+      50% {
+        box-shadow: 0 0 20px var(--neon-green);
+      }
+    }
+
+    /* 信息栏 */
+    .info-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 10px;
+      font-size: 10px;
+      color: var(--neon-green);
+      text-shadow: 0 0 8px var(--neon-green);
+      border-bottom: 1px solid var(--border-color);
+      background: rgba(0, 0, 0, 0.2);
+      margin-bottom: 4px;
+    }
+
+    .model-label,
+    .time-label {
+      font-weight: 400;
+    }
+
+    /* YOLO 指示器移到底部 */
+    .yolo-indicator {
+      position: absolute;
+      bottom: 8px;
+      right: 10px;
+      font-size: 10px;
+      color: var(--text-dim);
+      text-shadow: 0 0 5px var(--text-dim);
+      transition: all 0.3s;
+      z-index: 20;
+    }
+
+    .yolo-indicator.active {
+      color: var(--neon-red);
+      text-shadow: 0 0 15px var(--neon-red);
+      animation: pulse-red 1s infinite;
+    }
+
+    @keyframes pulse-red {
+
+      0%,
+      100% {
+        opacity: 1;
+      }
+
+      50% {
+        opacity: 0.5;
+      }
+    }
+
+    #terminal {
+      width: 100%;
+      height: calc(100% - 70px);
+    }
+
+    /* === 控制面板 === */
+    .control-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: linear-gradient(180deg, #2a2a2a 0%, #1a1a1a 100%);
+      border-radius: 16px;
+      padding: 12px;
+      border: 2px solid #333;
+      box-shadow:
+        inset 0 2px 0 rgba(255, 255, 255, 0.1),
+        0 4px 20px rgba(0, 0, 0, 0.5);
+    }
+
+    /* === 主按钮行 === */
+    .main-buttons {
+      display: flex;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+
+    .btn {
+      flex: 1;
+      height: 60px;
+      border: none;
+      border-radius: 8px;
+      font-family: 'Orbitron', monospace;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: all 0.1s;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .btn:active {
+      transform: scale(0.95);
+    }
+
+    .btn-accept {
+      background: linear-gradient(180deg, #0f2a0f 0%, #0a1a0a 100%);
+      color: var(--neon-green);
+      border: 1px solid var(--neon-green-dim);
+      box-shadow: 0 0 10px rgba(0, 255, 65, 0.2);
+    }
+
+    .btn-accept:active {
+      box-shadow: inset 0 1px 5px rgba(0, 0, 0, 0.5);
+    }
+
+    .btn-approve {
+      background: linear-gradient(180deg, #2a2a2a 0%, #1a1a1a 100%);
+      color: #ccc;
+      border: 1px solid #444;
+      box-shadow: none;
+    }
+
+    .btn-yolo {
+      background: linear-gradient(180deg, #2a0a0a 0%, #1a0505 100%);
+      color: var(--neon-red);
+      border: 1px solid var(--neon-red-dim);
+      box-shadow: 0 0 10px rgba(255, 0, 64, 0.15);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .btn-yolo.active {
+      background: linear-gradient(180deg, #3a0a0a 0%, #2a0505 100%);
+      box-shadow: 0 0 20px rgba(255, 0, 64, 0.4);
+      animation: yolo-glow 1.5s infinite;
+    }
+
+    @keyframes yolo-glow {
+
+      0%,
+      100% {
+        box-shadow: 0 0 10px rgba(255, 0, 64, 0.2);
+      }
+
+      50% {
+        box-shadow: 0 0 25px rgba(255, 0, 64, 0.5);
+      }
+    }
+
+    .btn-icon {
+      font-size: 18px;
+    }
+
+    /* === 功能按钮网格 === */
+    .function-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+
+    .btn-func {
+      height: 50px;
+      background: linear-gradient(180deg, #2a2a2a 0%, #1a1a1a 100%);
+      color: #999;
+      border: 1px solid #333;
+      border-radius: 6px;
+      font-size: 10px;
+      box-shadow: none;
+    }
+
+    .btn-func:active {
+      background: linear-gradient(180deg, #1a1a1a 0%, #0a0a0a 100%);
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+    }
+
+    .btn-func.btn-reject {
+      color: var(--neon-red);
+      border-color: #551111;
+    }
+
+    .btn-func.btn-rewind {
+      color: var(--neon-yellow);
+      border-color: #554411;
+    }
+
+    /* === 底部控制区 === */
+    .bottom-controls {
+      flex: 1;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      min-height: 120px;
+    }
+
+    /* 左侧箭头控制 */
+    .arrow-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .btn-arrow {
+      width: 50px;
+      height: 40px;
+      background: linear-gradient(180deg, #333 0%, #222 100%);
+      border: 1px solid #444;
+      border-radius: 8px;
+      color: #888;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .btn-arrow:active {
+      background: linear-gradient(180deg, #222 0%, #111 100%);
+    }
+
+    .arrow-label {
+      font-size: 8px;
+      color: var(--text-dim);
+      text-align: center;
+    }
+
+    /* 旋钮区域 */
+    .knob-section {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* 额外按钮区域 */
+    .extra-buttons {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+      width: 100%;
+    }
+
+    .extra-buttons .btn-func {
+      flex: 1;
+      font-size: 9px;
+    }
+
+    /* 旋钮 */
+    .knob-container {
+      position: relative;
+      width: 100px;
+      height: 100px;
+    }
+
+    .knob {
+      width: 100%;
+      height: 100%;
+      background:
+        radial-gradient(circle at 30% 30%, #444 0%, #222 50%, #111 100%);
+      border-radius: 50%;
+      border: 3px solid #333;
+      box-shadow:
+        0 4px 15px rgba(0, 0, 0, 0.5),
+        inset 0 2px 0 rgba(255, 255, 255, 0.1),
+        inset 0 -2px 5px rgba(0, 0, 0, 0.3);
+      position: relative;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    .knob::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 30px;
+      height: 30px;
+      background: radial-gradient(circle, #333 0%, #111 100%);
+      border-radius: 50%;
+      border: 2px solid #444;
+    }
+
+    .knob-indicator {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 4px;
+      height: 12px;
+      background: var(--neon-green);
+      border-radius: 2px;
+      box-shadow: 0 0 10px var(--neon-green);
+    }
+
+    .knob-label {
+      font-size: 9px;
+      color: var(--text-dim);
+      text-align: center;
+      margin-top: 4px;
+    }
+
+    /* 模型显示 */
+    .model-display {
+      font-size: 11px;
+      color: var(--neon-green);
+      text-shadow: 0 0 10px var(--neon-green);
+      text-align: center;
+      height: 16px;
+    }
+
+    /* === 动画和特效 === */
+    @keyframes scanline {
+      0% {
+        transform: translateY(-100%);
+      }
+
+      100% {
+        transform: translateY(100%);
+      }
+    }
+
+    /* === 响应式 === */
+    @media (max-height: 600px) {
+      .btn {
+        height: 50px;
+        font-size: 10px;
+      }
+
+      .btn-func {
+        height: 40px;
+        font-size: 9px;
+      }
+
+      .knob-container {
+        width: 80px;
+        height: 80px;
+      }
+    }
+
+    /* === 横屏布局 === */
+    @media (orientation: landscape) {
+      .container {
+        flex-direction: column;
+        max-width: 100%;
+        padding: 6px;
+        gap: 6px;
+      }
+
+      .screen-container {
+        flex: 0 0 35%;
+      }
+
+      .control-panel {
+        flex: 1;
+        padding: 8px;
+        gap: 6px;
+      }
+
+      .main-buttons {
+        gap: 6px;
+      }
+
+      .btn {
+        height: 50px;
+        font-size: 11px;
+      }
+
+      .btn-icon {
+        font-size: 16px;
+      }
+
+      .function-grid {
+        grid-template-columns: repeat(6, 1fr);
+        gap: 5px;
+      }
+
+      .btn-func {
+        height: 42px;
+        font-size: 9px;
+      }
+
+      .bottom-controls {
+        min-height: 80px;
+        gap: 10px;
+      }
+
+      .knob-container {
+        width: 70px;
+        height: 70px;
+      }
+
+      .btn-arrow {
+        width: 45px;
+        height: 35px;
+      }
+
+      .status-bar {
+        font-size: 10px;
+        padding: 3px 6px;
+      }
+    }
+
+    /* === 启动屏幕 === */
+    .splash-screen {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-dark);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+      cursor: pointer;
+    }
+
+    .splash-screen.hidden {
+      display: none;
+    }
+
+    .splash-logo {
+      font-size: 48px;
+      margin-bottom: 20px;
+      animation: float 2s ease-in-out infinite;
+    }
+
+    @keyframes float {
+
+      0%,
+      100% {
+        transform: translateY(0);
+      }
+
+      50% {
+        transform: translateY(-10px);
+      }
+    }
+
+    .splash-title {
+      font-family: 'Orbitron', monospace;
+      font-size: 24px;
+      font-weight: 900;
+      color: var(--neon-green);
+      text-shadow: 0 0 20px var(--neon-green);
+      margin-bottom: 10px;
+      text-align: center;
+    }
+
+    .splash-subtitle {
+      font-family: 'Orbitron', monospace;
+      font-size: 14px;
+      color: var(--text-dim);
+      margin-bottom: 40px;
+    }
+
+    .splash-button {
+      padding: 16px 48px;
+      font-family: 'Orbitron', monospace;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--neon-green);
+      background: linear-gradient(180deg, #1a3a1a 0%, #0d2a0d 100%);
+      border: 2px solid var(--neon-green-dim);
+      border-radius: 12px;
+      cursor: pointer;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      box-shadow:
+        0 0 20px rgba(0, 255, 65, 0.3),
+        inset 0 2px 0 rgba(0, 255, 65, 0.2);
+      animation: pulse-green 2s infinite;
+    }
+
+    .splash-button:active {
+      transform: scale(0.95);
+      box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.5);
+    }
+
+    @keyframes pulse-green {
+
+      0%,
+      100% {
+        box-shadow: 0 0 15px rgba(0, 255, 65, 0.3);
+      }
+
+      50% {
+        box-shadow: 0 0 30px rgba(0, 255, 65, 0.5);
+      }
+    }
+
+    .splash-hint {
+      margin-top: 30px;
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+
+    /* 全屏时隐藏滚动条 */
+    :fullscreen {
+      overflow: hidden;
+    }
+
+    /* === 输入对话框 === */
+    .input-dialog {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.8);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 10000;
+    }
+
+    .input-dialog.show {
+      display: flex;
+    }
+
+    .input-dialog-content {
+      width: 90%;
+      max-width: 400px;
+      background: linear-gradient(180deg, #2a2a2a 0%, #1a1a1a 100%);
+      border: 2px solid var(--neon-green-dim);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 0 30px rgba(0, 255, 65, 0.2);
+    }
+
+    .input-dialog-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--neon-green);
+      text-shadow: 0 0 10px var(--neon-green);
+      margin-bottom: 12px;
+      text-align: center;
+    }
+
+    .input-dialog-textarea {
+      width: 100%;
+      height: 120px;
+      background: #0a0a0a;
+      border: 1px solid #333;
+      border-radius: 8px;
+      color: var(--neon-green);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 14px;
+      padding: 10px;
+      resize: none;
+      outline: none;
+    }
+
+    .input-dialog-textarea:focus {
+      border-color: var(--neon-green-dim);
+      box-shadow: 0 0 10px rgba(0, 255, 65, 0.2);
+    }
+
+    .input-dialog-textarea::placeholder {
+      color: #444;
+    }
+
+    .input-dialog-buttons {
+      display: flex;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .input-dialog-btn {
+      flex: 1;
+      padding: 12px;
+      border: none;
+      border-radius: 8px;
+      font-family: 'Orbitron', monospace;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      text-transform: uppercase;
+    }
+
+    .input-dialog-btn.cancel {
+      background: linear-gradient(180deg, #333 0%, #222 100%);
+      color: #888;
+      border: 1px solid #444;
+    }
+
+    .input-dialog-btn.confirm {
+      background: linear-gradient(180deg, #1a3a1a 0%, #0d2a0d 100%);
+      color: var(--neon-green);
+      border: 1px solid var(--neon-green-dim);
+    }
+
+    .input-dialog-btn:active {
+      transform: scale(0.95);
+    }
+  </style>
+</head>
+
+<body>
+  <!-- 启动屏幕 -->
+  <div class="splash-screen" id="splashScreen">
+    <div class="splash-logo">🎛️</div>
+    <div class="splash-title">CLAUDE CODE<br>REMOTE DECK</div>
+    <div class="splash-subtitle">移动端远程控制器</div>
+    <button class="splash-button" id="startButton">开始控制</button>
+    <div class="splash-hint">点击进入全屏模式</div>
+  </div>
+
+  <!-- 输入对话框 -->
+  <div class="input-dialog" id="inputDialog">
+    <div class="input-dialog-content">
+      <div class="input-dialog-title">输入指令</div>
+      <textarea class="input-dialog-textarea" id="inputText" placeholder="输入要发送给 Claude Code 的内容..."></textarea>
+      <div class="input-dialog-buttons">
+        <button class="input-dialog-btn cancel" id="inputCancel">取消</button>
+        <button class="input-dialog-btn confirm" id="inputConfirm">发送</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="container">
+    <!-- OLED 屏幕 -->
+    <div class="screen-container">
+      <!-- <div class="status-bar">
+        <span class="task-label">任务: <span id="taskName">代码重构</span></span>
+        <span class="status-info">进度: <span id="taskProgress">60%</span></span>
+      </div>
+      <div class="progress-bar-container">
+        <div class="progress-bar" id="progressBar" style="width: 60%"></div>
+      </div>
+      <div class="info-bar">
+        <span class="model-label">模型: <span id="currentModel">Claude Opus 4.0</span></span>
+        <span class="time-label">耗时: <span id="elapsedTime">93s</span></span>
+      </div> -->
+      <div id="terminal"></div>
+      <div class="yolo-indicator" id="yoloIndicator">● YOLO 模式</div>
+    </div>
+
+    <!-- 控制面板 -->
+    <div class="control-panel">
+      <!-- 主按钮行 -->
+      <div class="main-buttons">
+        <button class="btn btn-accept" id="btnAccept">
+          <span class="btn-icon">✓</span>
+          <span>接受更改</span>
+        </button>
+        <button class="btn btn-approve" id="btnApprove">
+          <span class="btn-icon">👍</span>
+          <span>批准操作</span>
+        </button>
+        <button class="btn btn-yolo" id="btnYolo">
+          <span class="btn-icon">🔥</span>
+          <span>YOLO 模式</span>
+        </button>
+      </div>
+
+      <!-- 功能按钮网格 -->
+      <div class="function-grid">
+        <button class="btn btn-func btn-reject" id="btnReject">
+          <span>丢弃</span>
+        </button>
+        <button class="btn btn-func btn-rewind" id="btnRewind">
+          <span>重试</span>
+        </button>
+        <button class="btn btn-func" id="btnMic">
+          <span class="btn-icon">🎤</span>
+        </button>
+        <button class="btn btn-func" id="btnSuggest">
+          <span>建议下一个提示</span>
+        </button>
+        <!-- <button class="btn btn-func" id="btnEnter">
+          <span>进入</span>
+        </button>
+        <button class="btn btn-func" id="btnMore">
+          <span>打开更多</span> 
+        </button>-->
+        <button class="btn btn-func" id="btnCost">
+          <span class="btn-icon">💰</span>
+          <span>成本</span>
+        </button>
+        <button class="btn btn-func" id="btnClear">
+          <span class="btn-icon">🗑️</span>
+          <span>清除</span>
+        </button>
+      </div>
+
+      <!-- 底部控制区 (竖屏显示) -->
+      <div class="bottom-controls">
+        <!-- 左侧箭头控制 -->
+        <div class="arrow-controls">
+          <button class="btn-arrow" id="btnArrowUp">▲</button>
+          <button class="btn-arrow" id="btnArrowDown">▼</button>
+        </div>
+
+        <!-- 旋钮区域 -->
+        <div class="knob-section">
+
+          <div class="extra-buttons">
+            <button class="btn btn-func" id="btnEnter">
+              <span>Enter</span>
+            </button>
+          </div>
+
+          <!-- 旋钮 -->
+          <div class="knob-container">
+            <div class="knob" id="knob">
+              <div class="knob-indicator"></div>
+            </div>
+          </div>
+          <div class="knob-label">滚动日志</div>
+
+          <!-- 模型显示 -->
+          <div class="model-display" id="knobModelDisplay"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // === 全局状态 ===
+    let ws = null;
+    let term = null;
+    let fitAddon = null;
+    let yoloMode = false;
+    let currentModel = 'sonnet';
+    let knobMode = 'LOGS'; // LOGS or MODELS
+    let knobAngle = 0;
+    let knobModelIndex = 0;
+    const MODELS = ['sonnet', 'opus', 'haiku'];
+    let modelSwitchTimeout = null;
+
+    // === 全屏控制 (横屏) ===
+    async function enterFullscreen() {
+      const elem = document.documentElement;
+
+      try {
+        // 请求全屏
+        if (elem.requestFullscreen) {
+          await elem.requestFullscreen();
+        } else if (elem.webkitRequestFullscreen) { // Safari
+          await elem.webkitRequestFullscreen();
+        } else if (elem.msRequestFullscreen) { // IE11
+          await elem.msRequestFullscreen();
+        }
+
+        // 锁定横屏
+        if (screen.orientation && screen.orientation.lock) {
+          try {
+            await screen.orientation.lock('landscape');
+          } catch (e) {
+            console.log('[Orientation] Lock not supported:', e.message);
+          }
+        }
+      } catch (e) {
+        console.log('[Fullscreen] Error:', e.message);
+      }
+    }
+
+    function exitFullscreen() {
+      // 解锁屏幕方向
+      if (screen.orientation && screen.orientation.unlock) {
+        screen.orientation.unlock();
+      }
+
+      if (document.exitFullscreen) {
+        document.exitFullscreen();
+      } else if (document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      } else if (document.msExitFullscreen) {
+        document.msExitFullscreen();
+      }
+    }
+
+    function isFullscreen() {
+      return !!(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
+    }
+
+    // === 震动反馈 ===
+    function vibrate(duration = 15) {
+      if (navigator.vibrate) {
+        navigator.vibrate(duration);
+      }
+    }
+
+    // === WebSocket 连接 ===
+    function connectWebSocket() {
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${location.host}`);
+
+      ws.onopen = () => {
+        console.log('[WS] Connected');
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          handleServerMessage(msg);
+        } catch (e) {
+          console.error('[WS] Parse error:', e);
+        }
+      };
+
+      ws.onclose = () => {
+        console.log('[WS] Disconnected, reconnecting in 2s...');
+        setTimeout(connectWebSocket, 2000);
+      };
+
+      ws.onerror = (err) => {
+        console.error('[WS] Error:', err);
+      };
+    }
+
+    // === 处理服务器消息 ===
+    function handleServerMessage(msg) {
+      switch (msg.type) {
+        case 'TERM':
+          if (term) {
+            term.write(msg.payload);
+          }
+          break;
+
+        case 'SYS_STATUS':
+          if (msg.yoloMode !== undefined) {
+            yoloMode = msg.yoloMode;
+            updateYoloUI();
+          }
+          if (msg.model !== undefined) {
+            currentModel = msg.model;
+            updateModelUI();
+          }
+          break;
+      }
+    }
+
+    // === 发送消息到服务器 ===
+    function send(action, data = {}) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action, ...data }));
+      }
+    }
+
+    // === 发送 slash 命令（分两次发送，有延迟）===
+    function sendCommand(cmd) {
+      // 第一次：发送命令文本
+      send('INPUT', { data: cmd });
+      // 第二次：延迟 500ms 发送回车
+      setTimeout(() => {
+        send('INPUT', { data: '\r' });
+      }, 500);
+    }
+
+    // === 输入对话框 ===
+    function showInputDialog() {
+      const dialog = document.getElementById('inputDialog');
+      const textarea = document.getElementById('inputText');
+      dialog.classList.add('show');
+      textarea.value = '';
+      textarea.focus();
+    }
+
+    function hideInputDialog() {
+      const dialog = document.getElementById('inputDialog');
+      dialog.classList.remove('show');
+    }
+
+    function sendInputText() {
+      const textarea = document.getElementById('inputText');
+      const text = textarea.value.trim();
+      if (text) {
+        // 发送文本
+        send('INPUT', { data: text });
+        // 延迟发送回车
+        setTimeout(() => {
+          send('INPUT', { data: '\r' });
+        }, 100);
+      }
+      hideInputDialog();
+    }
+
+    // 绑定对话框按钮
+    document.getElementById('inputCancel').addEventListener('click', () => {
+      vibrate();
+      hideInputDialog();
+    });
+
+    document.getElementById('inputConfirm').addEventListener('click', () => {
+      vibrate();
+      sendInputText();
+    });
+
+    // 点击背景关闭对话框
+    document.getElementById('inputDialog').addEventListener('click', (e) => {
+      if (e.target.id === 'inputDialog') {
+        hideInputDialog();
+      }
+    });
+
+    // === 初始化终端 ===
+    function initTerminal() {
+      term = new Terminal({
+        theme: {
+          background: '#000000',
+          foreground: '#00ff41',
+          cursor: '#00ff41',
+          cursorAccent: '#000000',
+          black: '#000000',
+          red: '#ff0040',
+          green: '#00ff41',
+          yellow: '#ffdd00',
+          blue: '#00d4ff',
+          magenta: '#ff00ff',
+          cyan: '#00ffff',
+          white: '#ffffff',
+          brightBlack: '#666666',
+          brightRed: '#ff4444',
+          brightGreen: '#44ff44',
+          brightYellow: '#ffff44',
+          brightBlue: '#4444ff',
+          brightMagenta: '#ff44ff',
+          brightCyan: '#44ffff',
+          brightWhite: '#ffffff'
+        },
+        fontFamily: '"JetBrains Mono", monospace',
+        fontSize: 12,
+        cursorBlink: true,
+        cursorStyle: 'block',
+        scrollback: 5000
+      });
+
+      fitAddon = new FitAddon.FitAddon();
+      term.loadAddon(fitAddon);
+      term.open(document.getElementById('terminal'));
+
+      setTimeout(() => {
+        fitAddon.fit();
+        // 发送终端尺寸
+        send('RESIZE', { cols: term.cols, rows: term.rows });
+      }, 100);
+
+      // 窗口调整时重新适配
+      window.addEventListener('resize', () => {
+        fitAddon.fit();
+        send('RESIZE', { cols: term.cols, rows: term.rows });
+      });
+    }
+
+    // === UI 更新 ===
+    function updateYoloUI() {
+      const indicator = document.getElementById('yoloIndicator');
+      const btn = document.getElementById('btnYolo');
+
+      if (yoloMode) {
+        indicator.classList.add('active');
+        btn.classList.add('active');
+      } else {
+        indicator.classList.remove('active');
+        btn.classList.remove('active');
+      }
+    }
+
+    function updateModelUI() {
+      const modelEl = document.getElementById('currentModel');
+      if (modelEl) {
+        modelEl.textContent = currentModel;
+      }
+      // 更新旋钮模型索引
+      const idx = MODELS.indexOf(currentModel.toLowerCase());
+      if (idx !== -1) {
+        knobModelIndex = idx;
+      }
+    }
+
+    // === 按钮事件绑定 ===
+    function bindButtons() {
+      // 接受更改 (Enter)
+      document.getElementById('btnAccept').addEventListener('click', () => {
+        vibrate();
+        send('INPUT', { data: '\r' });
+      });
+
+      // 批准操作 (Enter)
+      document.getElementById('btnApprove').addEventListener('click', () => {
+        vibrate();
+        send('INPUT', { data: '\r' });
+      });
+
+      // YOLO 模式切换
+      document.getElementById('btnYolo').addEventListener('click', () => {
+        vibrate(30);
+        yoloMode = !yoloMode;
+        send('RESTART', { yoloMode });
+      });
+
+      // 丢弃 (Ctrl+C)
+      document.getElementById('btnReject').addEventListener('click', () => {
+        vibrate();
+        send('INPUT', { data: '\x03' });
+      });
+
+      // 重试
+      document.getElementById('btnRewind').addEventListener('click', () => {
+        vibrate();
+        sendCommand('/rewind');
+      });
+
+      // 麦克风 - 打开输入对话框
+      document.getElementById('btnMic').addEventListener('click', () => {
+        vibrate();
+        showInputDialog();
+      });
+
+      // 建议下一个提示
+      document.getElementById('btnSuggest').addEventListener('click', () => {
+        vibrate();
+        sendCommand('/suggest');
+      });
+
+      // 进入
+      document.getElementById('btnEnter').addEventListener('click', () => {
+        vibrate();
+        send('INPUT', { data: '\r' });
+      });
+
+      // 左侧箭头控制
+      document.getElementById('btnArrowUp').addEventListener('click', () => {
+        vibrate();
+        send('INPUT', { data: '\x1b[A' });
+      });
+
+      document.getElementById('btnArrowDown').addEventListener('click', () => {
+        vibrate();
+        send('INPUT', { data: '\x1b[B' });
+      });
+
+      // 成本
+      document.getElementById('btnCost').addEventListener('click', () => {
+        vibrate();
+        sendCommand('/cost');
+      });
+
+      // 清除
+      document.getElementById('btnClear').addEventListener('click', () => {
+        vibrate();
+        sendCommand('/clear');
+      });
+    }
+
+    // === 旋钮交互 ===
+    function bindKnob() {
+      const knob = document.getElementById('knob');
+      const knobModelDisplay = document.getElementById('knobModelDisplay');
+      let isDragging = false;
+      let lastAngle = 0;
+      let centerX, centerY;
+
+      function getAngle(x, y) {
+        const dx = x - centerX;
+        const dy = y - centerY;
+        return Math.atan2(dy, dx) * (180 / Math.PI);
+      }
+
+      function handleStart(e) {
+        isDragging = true;
+        const rect = knob.getBoundingClientRect();
+        centerX = rect.left + rect.width / 2;
+        centerY = rect.top + rect.height / 2;
+
+        const touch = e.touches ? e.touches[0] : e;
+        lastAngle = getAngle(touch.clientX, touch.clientY);
+
+        knob.style.cursor = 'grabbing';
+      }
+
+      function handleMove(e) {
+        if (!isDragging) return;
+        e.preventDefault();
+
+        const touch = e.touches ? e.touches[0] : e;
+        const currentAngle = getAngle(touch.clientX, touch.clientY);
+        let delta = currentAngle - lastAngle;
+
+        // 处理角度跨越 -180/180 的情况
+        if (delta > 180) delta -= 360;
+        if (delta < -180) delta += 360;
+
+        knobAngle += delta;
+        lastAngle = currentAngle;
+
+        // 更新旋钮视觉
+        knob.querySelector('.knob-indicator').style.transform =
+          `translateX(-50%) rotate(${knobAngle}deg)`;
+
+        // 日志滚动
+        const scrollLines = Math.round(delta / 10);
+        if (scrollLines !== 0 && term) {
+          term.scrollLines(scrollLines);
+          if (Math.abs(delta) > 5) vibrate(5);
+        }
+      }
+
+      function handleEnd() {
+        isDragging = false;
+        knob.style.cursor = 'grab';
+      }
+
+      // 触摸事件
+      knob.addEventListener('touchstart', handleStart, { passive: false });
+      document.addEventListener('touchmove', handleMove, { passive: false });
+      document.addEventListener('touchend', handleEnd);
+
+      // 鼠标事件
+      knob.addEventListener('mousedown', handleStart);
+      document.addEventListener('mousemove', handleMove);
+      document.addEventListener('mouseup', handleEnd);
+    }
+
+    // === 启动屏幕处理 ===
+    function hideSplashScreen() {
+      const splash = document.getElementById('splashScreen');
+      splash.classList.add('hidden');
+    }
+
+    function initApp() {
+      initTerminal();
+      connectWebSocket();
+      bindButtons();
+      bindKnob();
+
+      // 全屏状态变化时重新适配终端
+      document.addEventListener('fullscreenchange', () => {
+        setTimeout(() => {
+          if (fitAddon) {
+            fitAddon.fit();
+            send('RESIZE', { cols: term.cols, rows: term.rows });
+          }
+        }, 100);
+      });
+    }
+
+    // === 初始化 ===
+    document.addEventListener('DOMContentLoaded', () => {
+      const startButton = document.getElementById('startButton');
+      const splashScreen = document.getElementById('splashScreen');
+
+      // 点击启动按钮
+      startButton.addEventListener('click', (e) => {
+        e.stopPropagation();
+        vibrate(30);
+        enterFullscreen();
+        hideSplashScreen();
+        initApp();
+      });
+
+      // 点击屏幕任意位置也可启动
+      splashScreen.addEventListener('click', () => {
+        vibrate(30);
+        enterFullscreen();
+        hideSplashScreen();
+        initApp();
+      });
+    });
+  </script>
+</body>
+
+</html>
