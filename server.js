@@ -6,9 +6,36 @@ const qrcode = require('qrcode-terminal');
 const os = require('os');
 const path = require('path');
 const { execSync } = require('child_process');
+const net = require('net');
 
-const PORT = process.env.PORT || 3000;
+const BASE_PORT = parseInt(process.env.PORT) || 3000;
+const MAX_PORT_ATTEMPTS = 10; // 最多尝试 10 个端口
+let currentPort = BASE_PORT;
 const WORK_DIR = process.cwd(); // 使用启动时的当前目录作为工作目录
+
+// === 检测端口是否可用 ===
+function isPortAvailable(port) {
+  return new Promise((resolve) => {
+    const tester = net.createServer()
+      .once('error', () => resolve(false))
+      .once('listening', () => {
+        tester.close(() => resolve(true));
+      })
+      .listen(port);
+  });
+}
+
+// === 查找可用端口 ===
+async function findAvailablePort(startPort) {
+  for (let i = 0; i < MAX_PORT_ATTEMPTS; i++) {
+    const port = startPort + i;
+    if (await isPortAvailable(port)) {
+      return port;
+    }
+    console.log(`[Server] Port ${port} is in use, trying ${port + 1}...`);
+  }
+  throw new Error(`No available port found after ${MAX_PORT_ATTEMPTS} attempts`);
+}
 
 // === 查找 claude 命令路径 ===
 function findClaudePath() {
@@ -252,32 +279,43 @@ wss.on('connection', (ws) => {
   });
 });
 
-// === 启动服务器 ===
-server.listen(PORT, () => {
-  const lanIP = getLanIP();
-  const url = `http://${lanIP}:${PORT}`;
+// === 启动服务器（支持端口自动切换）===
+async function startServer() {
+  try {
+    currentPort = await findAvailablePort(BASE_PORT);
+  } catch (err) {
+    console.error(`[Server] ${err.message}`);
+    process.exit(1);
+  }
 
-  console.log('\n');
-  console.log('╔══════════════════════════════════════════════════════════╗');
-  console.log('║       CLAUDE CODE REMOTE DECK                            ║');
-  console.log('╠══════════════════════════════════════════════════════════╣');
-  console.log(`║  Server running at: ${url.padEnd(36)} ║`);
-  console.log('╚══════════════════════════════════════════════════════════╝');
-  console.log('\n📱 Scan this QR code with your phone:\n');
+  server.listen(currentPort, () => {
+    const lanIP = getLanIP();
+    const url = `http://${lanIP}:${currentPort}`;
 
-  qrcode.generate(url, { small: false }, (qr) => {
-    console.log(qr);
+    console.log('\n');
+    console.log('╔══════════════════════════════════════════════════════════╗');
+    console.log('║       CLAUDE CODE REMOTE DECK                            ║');
+    console.log('╠══════════════════════════════════════════════════════════╣');
+    console.log(`║  Server running at: ${url.padEnd(36)} ║`);
+    console.log('╚══════════════════════════════════════════════════════════╝');
+    console.log('\n📱 Scan this QR code with your phone:\n');
+
+    qrcode.generate(url, { small: false }, (qr) => {
+      console.log(qr);
+    });
+
+    console.log('\n');
+
+    // 延迟启动 Claude 进程，等待客户端连接或终端输入
+    console.log(`[Server] Working directory: ${WORK_DIR}`);
+    console.log('[Server] Waiting for client connection to start Claude...');
+    console.log('[Server] Or press Enter to start Claude now (type "yolo" for YOLO mode).\n');
+    
+    waitForStartInput();
   });
+}
 
-  console.log('\n');
-
-  // 延迟启动 Claude 进程，等待客户端连接或终端输入
-  console.log(`[Server] Working directory: ${WORK_DIR}`);
-  console.log('[Server] Waiting for client connection to start Claude...');
-  console.log('[Server] Or press Enter to start Claude now (type "yolo" for YOLO mode).\n');
-  
-  waitForStartInput();
-});
+startServer();
 
 // === 服务端终端输入处理 ===
 let stdinSetup = false;
